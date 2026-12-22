@@ -49,7 +49,7 @@ export const setNight = (image: Raster | null) => call<{}>({ type: "night", imag
 export const preview = (settings: HeightSettings, stops: ColorStop[], night: NightLight | null = null) => call<PreviewResult>({ type: "preview", settings, stops, night });
 export const autoDistribute = (settings: HeightSettings, stops: ColorStop[]) => call<{ stops: ColorStop[] }>({ type: "auto", settings, stops });
 export const exportAll = (settings: HeightSettings, stops: ColorStop[], name: string, slicer: ThreeMfOptions = {}, night: NightLight | null = null) =>
-  call<{ stl: ArrayBuffer; threemf: ArrayBuffer; threemfInfo: ThreeMfInfo; report: string; json: string; preview: ArrayBuffer; width: number; height: number;
+  call<{ stl: ArrayBuffer; /** null, wenn die 3MF nicht geschrieben werden konnte (Grund in threemfError) */ threemf: ArrayBuffer | null; threemfInfo: ThreeMfInfo | null; threemfError: string; report: string; json: string; preview: ArrayBuffer; width: number; height: number;
     night: (NightResult & { stl: ArrayBuffer; triangles: number }) | null; feet: FeetInfo | null }>({ type: "export", settings, stops, name, slicer, night });
 export const previewImage = (settings: HeightSettings, stops: ColorStop[], maxSide = 520) =>
   call<{ width: number; height: number; preview: ArrayBuffer }>({ type: "preview", settings, stops, maxSide, lite: true });

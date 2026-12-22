@@ -1,7 +1,7 @@
 /** Projekt (.chroma): Bild (eingebettet als PNG), Einstellungen, Filament-Stapel.
  *  Kompatibel mit den .chroma-Dateien der bisherigen Python-Version. */
 import { colorError, layerPalette, nearestHeights, optimizeLumaPlan, optimizePlan } from "./colormatch";
-import { isChromatic, filamentLuminance, filamentExtras, type Filament } from "./filaments";
+import { isChromatic, filamentLuminance, filamentExtras, normalizeColor, type Filament } from "./filaments";
 import { buildHeightmap, normalizeSettings, prepareImage, type DigitRenderer, type EffectiveMode, type HeightMap, type HeightSettings } from "./heightmap";
 import { autoPlan, ordered, type ColorStop } from "./plan";
 import type { Raster } from "./raster";
@@ -92,19 +92,33 @@ export interface ParsedProject {
   nightFilament: NightFilament | null;
 }
 
+/** Filament aus einer Projektdatei. Projektdateien werden weitergegeben: Nur eine echte Farbe und eine Zahl als
+ *  TD kommen durch. */
+function parseFilament(d: any): Filament {
+  const color = normalizeColor(d?.color), td = Number(d?.td);
+  if (!color || !Number.isFinite(td)) throw new Error("Die Projektdatei ist beschädigt (ungültiges Filament).");
+  return { id: String(d.id), name: String(d.name), brand: String(d.brand ?? ""), material: String(d.material ?? "PLA"),
+    color: /^#[0-9a-f]{6}$/i.test(d.color) ? d.color : color, td, owned: Boolean(d.owned), ...filamentExtras(d) };
+}
+
+/** Liest eine Projektdatei ganz ein oder wirft einen Fehler. */
 export function parseProject(text: string): ParsedProject {
-  const d = JSON.parse(text);
-  if (d.format !== PROJECT_FORMAT) throw new Error("Keine Chromalith-Projektdatei.");
-  const stops: ColorStop[] = (d.plan ?? []).map((s: any) => ({
-    start_layer: Number(s.start_layer),
-    ...(s.disabled === true ? { disabled: true } : {}),
-    filament: { id: String(s.filament.id), name: String(s.filament.name), brand: String(s.filament.brand ?? ""),
-      material: String(s.filament.material ?? "PLA"), color: String(s.filament.color), td: Number(s.filament.td),
-      owned: Boolean(s.filament.owned), ...filamentExtras(s.filament) } as Filament,
-  }));
-  const islands = (d.islands ?? []).filter((i: any) => i && i.filament).map(normalizeIsland);
-  const nf = d.night_filament;
-  const nightFilament = nf && typeof nf.color === "string" && Number(nf.td) > 0 ? { name: String(nf.name ?? ""), color: nf.color, td: Number(nf.td) } : null;
-  return { name: d.name ?? "Unbenannt", settings: normalizeSettings(d.settings), stops, islands, imagePng: d.image_png ? b64decode(d.image_png) : null,
-    nightPng: typeof d.night_png === "string" && d.night_png ? b64decode(d.night_png) : null, nightFilament };
+  let d: any;
+  try { d = JSON.parse(text); } catch { throw new Error("Die Projektdatei ist beschädigt oder unvollständig."); }
+  if (d?.format !== PROJECT_FORMAT) throw new Error("Keine Chromalith-Projektdatei.");
+  if (!Array.isArray(d.plan ?? []) || !Array.isArray(d.islands ?? [])) throw new Error("Die Projektdatei ist beschädigt oder unvollständig.");
+  const image = (v: unknown) => {
+    if (typeof v !== "string" || !v) return null;
+    try { return b64decode(v); } catch { throw new Error("Das Bild in der Projektdatei ist beschädigt."); }
+  };
+  const stops: ColorStop[] = (d.plan ?? []).map((s: any) => {
+    const start = Number(s?.start_layer);
+    if (!Number.isFinite(start)) throw new Error("Die Projektdatei ist beschädigt oder unvollständig.");
+    return { start_layer: start, ...(s.disabled === true ? { disabled: true } : {}), filament: parseFilament(s.filament) };
+  });
+  const islands = (d.islands ?? []).filter((i: any) => i && i.filament).map((i: any) => normalizeIsland({ ...i, filament: parseFilament(i.filament) }));
+  const nf = d.night_filament, nfColor = normalizeColor(nf?.color);
+  const nightFilament = nfColor && Number(nf.td) > 0 ? { name: String(nf.name ?? ""), color: nfColor, td: Number(nf.td) } : null;
+  return { name: String(d.name ?? "Unbenannt"), settings: normalizeSettings(d.settings), stops, islands, imagePng: image(d.image_png),
+    nightPng: image(d.night_png), nightFilament };
 }

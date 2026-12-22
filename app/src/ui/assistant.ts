@@ -1,7 +1,7 @@
 /** Druck-Assistent: führt Schritt für Schritt durch die Farbwechsel. Die Seite ist eigenständig
  *  (eine HTML-Datei ohne Abhängigkeiten) und läuft so auch auf dem Handy neben dem Drucker. */
 import { filamentLabel, layerTopZ, type Filament } from "../core";
-import { saveFile } from "../platform";
+import { saveFile, store } from "../platform";
 import { button, h } from "./dom";
 import { fileSuffix, lang, tr } from "../i18n";
 
@@ -30,7 +30,8 @@ export interface AssistData {
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 
-export function assistantHtml(d: AssistData): string {
+/** `start`: Schritt, mit dem die Seite beginnt, falls sie sich selbst noch keinen gemerkt hat. */
+export function assistantHtml(d: AssistData, start = 0): string {
   const steps = d.usage.map((u, i) => ({
     color: u.filament.color, name: tr(filamentLabel(u.filament)), material: u.filament.material,
     layer: u.first, last: u.last, z: i === 0 ? 0 : layerTopZ(u.first - 1, d.base, d.step),
@@ -67,7 +68,7 @@ li i{width:24px;height:24px;border-radius:50%;border:1px solid #ffffff33}li smal
 <ol id="l"></ol></main>
 <div class="info" id="i"></div>
 <script>
-const D=${data},T=${JSON.stringify(TEXT[lang])};const key="chromalith-assistent-"+D.name+"-"+D.steps.length;let cur=+(localStorage.getItem(key)||0);if(!(cur>=0&&cur<=D.steps.length))cur=0;
+const D=${data},T=${JSON.stringify(TEXT[lang])};const key="chromalith-assistent-"+D.name+"-"+D.steps.length;let cur=${Math.max(0, Math.round(start) || 0)};try{cur=+(localStorage.getItem(key)||cur)}catch(e){}if(!(cur>=0&&cur<=D.steps.length))cur=0;
 const $=id=>document.getElementById(id),f2=v=>v.toFixed(2).replace(".",T.dec),t=(k,...a)=>T[k].replace(/\\{(\\d)\\}/g,(m,i)=>a[i]);
 function draw(){const n=D.steps.length,done=cur>=n,s=D.steps[Math.min(cur,n-1)];
 $("t").textContent=T.title+" · "+D.name;$("s").textContent=t("sum",D.layers,f2(D.maxZ),n-1);
@@ -76,10 +77,11 @@ $("a").textContent=done?T.allDone:cur===0?T.loadStart:T.loadNow;$("f").textConte
 $("w").innerHTML=done?"<small>"+t("lastUntil",s.last)+"</small>":cur===0?T.layer1+"<small>"+t("printsIncl",s.last)+"</small>":t("before",s.layer)+"<small>"+t("atZ",f2(s.z),s.last)+"</small>";
 $("prev").textContent=T.back;$("prev").disabled=cur===0;$("next").textContent=done?T.restart:cur===n-1?T.ok:T.okNext;
 $("l").innerHTML="";D.steps.forEach((x,k)=>{const li=document.createElement("li");li.className=k<cur?"done":k===cur?"cur":"";
-li.innerHTML='<i style="background:'+x.color+'"></i><div><span class="n"></span><small>'+(k===0?T.startL1:t("before",x.layer)+" · Z "+f2(x.z)+" mm")+'</small></div><small>'+x.material+'</small>';
-li.querySelector(".n").textContent=x.name;li.onclick=()=>{cur=k;save()};$("l").appendChild(li)});
+const el=(p,g,s)=>{const e=document.createElement(g);if(s)e.textContent=s;p.appendChild(e);return e};
+el(li,"i").style.background=x.color;const m=el(li,"div");el(m,"span",x.name).className="n";
+el(m,"small",k===0?T.startL1:t("before",x.layer)+" · Z "+f2(x.z)+" mm");el(li,"small",x.material);li.onclick=()=>{cur=k;save()};$("l").appendChild(li)});
 $("i").textContent=t("info",f2(D.base),f2(D.step));}
-function save(){localStorage.setItem(key,cur);draw()}
+function save(){try{localStorage.setItem(key,cur)}catch(e){}if(parent!==window)parent.postMessage({assistant:cur},"*");draw()}
 $("prev").onclick=()=>{if(cur>0)cur--;save()};$("next").onclick=()=>{cur=cur>=D.steps.length?0:cur+1;save()};
 document.addEventListener("keydown",e=>{if(e.key==="ArrowRight"||e.key===" ")$("next").click();if(e.key==="ArrowLeft")$("prev").click()});
 if(navigator.wakeLock)navigator.wakeLock.request("screen").catch(()=>{});draw();
@@ -89,8 +91,13 @@ if(navigator.wakeLock)navigator.wakeLock.request("screen").catch(()=>{});draw();
 /** Zeigt den Assistenten im Vollbild; von dort lässt er sich als Datei fürs Handy speichern. */
 export function openAssistant(d: AssistData) {
   const html = assistantHtml(d);
-  const frame = h("iframe", { srcdoc: html, title: "Druck-Assistent" });
-  const close = () => { back.remove(); document.removeEventListener("keydown", esc2, true); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
+  // Die Seite läuft abgeschottet („sandbox“ ohne same-origin): Sie zeigt Texte aus Projektdateien und darf deshalb nicht
+  // an die App und ihre Dateirechte. Den erreichten Schritt meldet sie per Nachricht, gemerkt wird er hier.
+  const key = `assistant.${d.name}.${d.usage.length}`;
+  const frame = h("iframe", { sandbox: "allow-scripts", allow: "screen-wake-lock", srcdoc: assistantHtml(d, Number(store.get(key, 0))), title: "Druck-Assistent" });
+  const onStep = (e: MessageEvent) => { if (e.source === frame.contentWindow && Number.isInteger(e.data?.assistant)) store.set(key, e.data.assistant); };
+  window.addEventListener("message", onStep);
+  const close = () => { window.removeEventListener("message", onStep); back.remove(); document.removeEventListener("keydown", esc2, true); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
   const esc2 = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
   const back = h("div", { class: "assist-back" },
     h("div", { class: "assist-bar" }, h("b", null, "Druck-Assistent"),

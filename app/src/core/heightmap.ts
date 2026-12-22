@@ -128,7 +128,11 @@ export const DEFAULT_SETTINGS: HeightSettings = {
 
 export function normalizeSettings(d: Partial<HeightSettings> | undefined): HeightSettings {
   const s: any = { ...DEFAULT_SETTINGS };
-  for (const k of Object.keys(DEFAULT_SETTINGS)) if (d && (d as any)[k] !== undefined) s[k] = (d as any)[k];
+  // nur Werte der richtigen Art übernehmen: In beschädigten Dateien kann alles Mögliche stehen
+  for (const k of Object.keys(DEFAULT_SETTINGS)) {
+    const v = (d as any)?.[k];
+    if (typeof v === typeof s[k] && (typeof v !== "number" || Number.isFinite(v))) s[k] = v;
+  }
   return s;
 }
 

@@ -23,32 +23,32 @@ const uuid = (n: number) => `00000000-61cb-4c03-9d28-80fed5dfa1d${n}`;
 /** Kennung ohne Vorlage: Der Slicer lädt dann ohnehin nur das Modell. */
 const PLAIN_APP = "BambuStudio-01.10.02.76";
 
-function meshXml(m: Mesh): string[] {
-  const parts: string[] = ["<mesh>", "<vertices>"];
-  const V = m.vertices;
-  let chunk: string[] = [];
-  for (let i = 0; i < V.length; i += 3) {
-    chunk.push(`<vertex x="${num(V[i])}" y="${num(V[i + 1])}" z="${num(V[i + 2])}"/>`);
-    if (chunk.length >= 20000) { parts.push(chunk.join("")); chunk = []; }
+/** Netz als XML, stückweise: Bei großen Modellen ist der ganze Text länger, als JavaScript für einen Text erlaubt. */
+function* meshXml(m: Mesh): Generator<string> {
+  const V = m.vertices, F = m.faces, size = 3 * 20000;
+  yield "<mesh>\n<vertices>\n";
+  for (let o = 0; o < V.length; o += size) {
+    let part = "";
+    for (let i = o, e = Math.min(V.length, o + size); i < e; i += 3) part += `<vertex x="${num(V[i])}" y="${num(V[i + 1])}" z="${num(V[i + 2])}"/>`;
+    yield part;
   }
-  parts.push(chunk.join("")); chunk = [];
-  parts.push("</vertices>", "<triangles>");
-  const F = m.faces;
-  for (let i = 0; i < F.length; i += 3) {
-    chunk.push(`<triangle v1="${F[i]}" v2="${F[i + 1]}" v3="${F[i + 2]}"/>`);
-    if (chunk.length >= 20000) { parts.push(chunk.join("")); chunk = []; }
+  yield "\n</vertices>\n<triangles>\n";
+  for (let o = 0; o < F.length; o += size) {
+    let part = "";
+    for (let i = o, e = Math.min(F.length, o + size); i < e; i += 3) part += `<triangle v1="${F[i]}" v2="${F[i + 1]}" v3="${F[i + 2]}"/>`;
+    yield part;
   }
-  parts.push(chunk.join(""));
-  parts.push("</triangles>", "</mesh>");
-  return parts;
+  yield "\n</triangles>\n</mesh>\n";
 }
 
 /** Netz als eigene Objektdatei (Aufbau wie in Bambu Studio / OrcaSlicer). */
-function objectXml(m: Mesh): string {
-  return ['<?xml version="1.0" encoding="UTF-8"?>',
+function* objectXml(m: Mesh): Generator<string> {
+  yield ['<?xml version="1.0" encoding="UTF-8"?>',
     `<model unit="millimeter" xml:lang="en-US" ${NS} requiredextensions="p">`,
     '<metadata name="BambuStudio:3mfVersion">1</metadata>', "<resources>",
-    `<object id="1" p:UUID="${uuid(1)}" type="model">`, ...meshXml(m), "</object>", "</resources>", "<build/>", "</model>"].join("\n");
+    `<object id="1" p:UUID="${uuid(1)}" type="model">`, ""].join("\n");
+  yield* meshXml(m);
+  yield ["</object>", "</resources>", "<build/>", "</model>"].join("\n");
 }
 
 function mainXml(name: string, tx: number, ty: number, app: string): string {
@@ -68,13 +68,14 @@ function mainXml(name: string, tx: number, ty: number, app: string): string {
 }
 
 /** Einfache 3MF nach dem Kernstandard: ein Objekt mit Netz in der Hauptdatei (PrusaSlicer). */
-function plainXml(m: Mesh, name: string): string {
-  return ['<?xml version="1.0" encoding="UTF-8"?>',
+function* plainXml(m: Mesh, name: string): Generator<string> {
+  yield ['<?xml version="1.0" encoding="UTF-8"?>',
     `<model unit="millimeter" xml:lang="en-US" ${CORE_NS}>`,
     `<metadata name="Title">${esc(name)}</metadata>`,
     '<metadata name="Application">Chromalith</metadata>',
-    "<resources>", `<object id="1" name="${esc(name)}" type="model">`, ...meshXml(m), "</object>", "</resources>",
-    '<build><item objectid="1"/></build>', "</model>"].join("\n");
+    "<resources>", `<object id="1" name="${esc(name)}" type="model">`, ""].join("\n");
+  yield* meshXml(m);
+  yield ["</object>", "</resources>", '<build><item objectid="1"/></build>', "</model>"].join("\n");
 }
 
 export interface ColorChange { z: number; layer: number; color: string; label: string; filament: Filament }

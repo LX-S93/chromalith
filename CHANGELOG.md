@@ -2,6 +2,26 @@
 
 Versionen nach [SemVer](https://semver.org/lang/de/): MAJOR.MINOR.PATCH.
 
+## 0.31.1 – 2026-12-22
+
+- Fixed: exporting large, fine models (for example 200 mm wide with a 0.1 mm grid) stopped with "Invalid string length" and wrote no file at all. The 3MF is now written piece by piece; if it should fail anyway, the STL and the colour change plan are still saved.
+- STL and 3MF are about half as large: the flat underside now consists of a few large triangles instead of half of all triangles. Shape, surface and colours stay the same. Creating the mesh is also much faster.
+- New: a hint below "Grid spacing" says when width and grid spacing together give a very large file. Models with more than 20 million triangles are not exported; Chromalith names the grid spacing that works.
+- Fixed: a damaged project file was loaded halfway, so that saving could overwrite it with the wrong image. It is now read completely first; if something is wrong, the open project stays as it is.
+- Fixed: a project without an image kept showing the image opened before.
+- Security: a manipulated project file could run its own code when the print assistant was opened. Its texts are now shown as plain text only, and the print assistant is sealed off from the app.
+- Fixed: "Export preview image" now works for lithophanes too.
+
+<!-- de
+- Behoben: Der Export großer, feiner Modelle (zum Beispiel 200 mm breit mit 0,1 mm Rasterweite) brach mit „Invalid string length“ ab und schrieb gar keine Datei. Die 3MF entsteht jetzt Stück für Stück; sollte sie trotzdem scheitern, werden STL und Farbwechsel-Plan dennoch gespeichert.
+- STL und 3MF sind etwa halb so groß: Die flache Unterseite besteht jetzt aus wenigen großen Dreiecken statt aus der Hälfte aller Dreiecke. Form, Oberfläche und Farben bleiben gleich. Auch das Netz entsteht deutlich schneller.
+- Neu: Ein Hinweis unter „Rasterweite“ sagt, wenn Breite und Rasterweite zusammen eine sehr große Datei ergeben. Modelle mit mehr als 20 Millionen Dreiecken werden nicht exportiert; Chromalith nennt die Rasterweite, mit der es klappt.
+- Behoben: Eine beschädigte Projektdatei wurde halb geladen, beim Speichern konnte sie dann mit dem falschen Bild überschrieben werden. Jetzt wird sie erst ganz gelesen; stimmt etwas nicht, bleibt das offene Projekt, wie es ist.
+- Behoben: Ein Projekt ohne Bild zeigte weiter das vorher geöffnete Bild.
+- Sicherheit: Eine manipulierte Projektdatei konnte beim Öffnen des Druck-Assistenten eigenen Code ausführen. Ihre Texte werden jetzt nur noch als Text angezeigt, und der Druck-Assistent ist von der App abgeschottet.
+- Behoben: „Vorschaubild exportieren“ funktioniert jetzt auch bei Lithophanien.
+-->
+
 ## 0.31.0 – 2026-11-28
 
 - New: coasters for cups and glasses. Section "Coaster" on the left: "Set up round" or "Set up square" sets the outline, 100 mm size, a 2 mm raised rim against drips and a thickness of at least 1.6 mm everywhere.

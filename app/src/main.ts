@@ -8,6 +8,7 @@ import {
   SLICER_TARGETS, filamentKey, planSlots, type ThreeMfInfo,
   NIGHT_AUTO_MAX, pickNightFilament, resize, type NightFilament, type NightLight,
   LENTI_LAYER_MM, lentiLightest, lentiPureAngle, lentiThrough, lentiView, ordered, type LentiModel, type LentiPrint,
+  TRIANGLES_MAX, TRIANGLES_WARN, estimateTriangles, pixelSizeFor,
   FEET_KEEP_MM, edgeColor, imagePlacement, shiftThickness,
 } from "./core";
 import * as compute from "./compute";
@@ -113,6 +114,20 @@ function setSetting<K extends keyof HeightSettings>(k: K, v: HeightSettings[K]) 
   schedule();
 }
 let breakoutHint: HTMLElement;
+/** Warnung unter der Rasterweite: Breite und Rasterweite ergeben zusammen ein sehr großes oder zu großes Modell */
+const sizeHint = h("div", { class: "hint warn", style: { display: "none", margin: "0 0 10px" } });
+/** Ist das Modell für den Export zu groß, der Text dazu, sonst null */
+function tooLarge(): string | null {
+  const img = state.image, s = state.settings, n = img ? estimateTriangles(img.width, img.height, s) : 0;
+  return n <= TRIANGLES_MAX ? null
+    : `Zu fein für diese Größe: Das Modell hätte etwa ${num(n / 1e6, 0)} Mio. Dreiecke, höchstens ${num(TRIANGLES_MAX / 1e6, 0)} Mio. sind möglich. Abhilfe: Rasterweite auf mindestens ${num(pixelSizeFor(img!.width, img!.height, s, TRIANGLES_MAX), 2)} mm stellen oder die Breite verkleinern.`;
+}
+function syncSizeHint() {
+  const img = state.image, s = state.settings, n = img ? estimateTriangles(img.width, img.height, s) : 0;
+  sizeHint.textContent = tooLarge() ?? (n > TRIANGLES_WARN
+    ? `Sehr feines Modell: Die STL wird rund ${num((n * 50) / 1e6, 0)} MB groß, Export und Slicer brauchen dafür viel Zeit und Arbeitsspeicher. Mit ${num(pixelSizeFor(img!.width, img!.height, s, TRIANGLES_WARN), 2)} mm Rasterweite bleibt sie unter ${num((TRIANGLES_WARN * 50) / 1e6, 0)} MB.` : "");
+  sizeHint.style.display = sizeHint.textContent ? "" : "none";
+}
 const sl = (k: keyof HeightSettings, label: string, lo: number, hi: number, step: number, unit = "mm", tip?: string, dec?: number) =>
   (fields[k] = sliderField(label, lo, hi, step, unit, (v) => setSetting(k, v as any), tip, dec)).el;
 
@@ -165,6 +180,7 @@ const left = h("aside", { class: "left" },
   section("Größe", true,
     sl("width_mm", "Breite", 10, 400, 1, "mm", "Breite des fertigen Drucks. Die Höhe ergibt sich aus dem Seitenverhältnis des Bildes.", 1),
     sl("pixel_size_mm", "Rasterweite", 0.05, 1, 0.05, "mm", "Abstand der Modellpunkte. Kleiner = feiner, aber größere STL. 0,2 mm passt zu 0,4-mm-Düsen."),
+    sizeHint,
     sl("border_mm", "Rahmenbreite", 0, 20, 0.5, "mm", "Glatter Rahmen rund ums Bild. 0 = kein Rahmen.", 1),
     sl("border_height_mm", "Rahmenhöhe (0 = max.)", 0, 10, 0.08, "mm", "Höhe des Rahmens. 0 = so hoch wie die höchste Stelle des Bildes.")),
   section("Form", true,
@@ -693,7 +709,7 @@ const status = h("footer", { class: "status" });
 const hover = h("span");
 function setStatus(parts: (string | Node)[]) {
   clear(status);
-  for (const p of parts) status.append(typeof p === "string" ? h("span", { html: p }) : p);
+  for (const p of parts) status.append(h("span", null, p));
   status.append(h("div", { class: "spacer" }), hover);
 }
 viewOriginal.onPick = (px, py) => {
@@ -852,9 +868,10 @@ async function livePreview() {
   } catch { /* die volle Berechnung meldet Fehler */ }
   finally { liveBusy = false; if (livePending) { livePending = false; livePreview(); } }
 }
-function schedule(delay = 140) { noteChange(); clearTimeout(timer); timer = window.setTimeout(rebuild, delay); }
+function schedule(delay = 140) { noteChange(); syncSizeHint(); clearTimeout(timer); timer = window.setTimeout(rebuild, delay); }
 
 async function rebuild() {
+  syncSizeHint();
   if (!state.image) return;
   if (running) { queued = true; return; }
   try { validate(state.settings); } catch (e: any) { setStatus([`⚠ ${e.message}`]); return; }
@@ -883,7 +900,7 @@ async function rebuild() {
     updateCompare();
     const changes = Math.max(0, r.usage.length - 1);
     setStatus([
-      `<b>${r.size[0].toFixed(1)} × ${r.size[1].toFixed(1)} mm</b>`, `${r.layerCount} Schichten`, `max. ${r.maxZ.toFixed(2)} mm`,
+      h("b", null, `${r.size[0].toFixed(1)} × ${r.size[1].toFixed(1)} mm`), `${r.layerCount} Schichten`, `max. ${r.maxZ.toFixed(2)} mm`,
       `${changes} Farbwechsel`, `≈ ${(r.triangles / 1e6).toFixed(2)} Mio. Dreiecke`,
       ...(r.night ? [`Rückplatte ${num(r.night.info.min, 2)}–${num(r.night.info.max, 1)} mm`] : []),
     ]);
@@ -899,14 +916,14 @@ async function rebuild() {
 async function rebuildLitho() {
   const r = await compute.litho(state.settings, lithoLight());
   state.result = null;
-  state.previewRgba = new Uint8ClampedArray(r.preview);
+  state.previewRgba = new Uint8ClampedArray(r.preview); previewDim = [r.width, r.height];
   viewPreview.set(state.previewRgba, r.width, r.height);
   viewPreview.setCompare(null);
   view3d.setCompare(false);
   const closed = state.settings.litho_form === "cylinder" || state.settings.litho_form === "sphere";
   view3d.setFree(r.mesh, { ...lithoLight(), point: lamp().point, lampHeight: closed ? lamp().height : 0.5, behind: !closed, spill: lamp().spill * (closed ? 1 : 0.6) }, lithoView.on);
   const g = (r.volume_mm3 / 1000) * 1.24;
-  setStatus([`<b>Lithophanie</b>`, `${r.size[0].toFixed(0)} × ${r.size[1].toFixed(0)} × ${r.size[2].toFixed(0)} mm`,
+  setStatus([h("b", null, "Lithophanie"), `${r.size[0].toFixed(0)} × ${r.size[1].toFixed(0)} × ${r.size[2].toFixed(0)} mm`,
     `Wand ${state.settings.litho_min_mm.toFixed(2)}–${state.settings.litho_max_mm.toFixed(1)} mm`, `≈ ${g.toFixed(0)} g`, `≈ ${(r.triangles / 1e6).toFixed(2)} Mio. Dreiecke`, r.note]);
 }
 
@@ -943,7 +960,7 @@ async function rebuildLenti() {
   updateSlots();
   renderLentiInfo();
   const m = r.model;
-  setStatus([`<b>Lentikularbild</b>`, `${m.width.toFixed(1)} × ${m.depth.toFixed(1)} × ${(m.base + m.skin + m.height).toFixed(1)} mm`, `${m.cols} Rippen`, `${r.print.changes} Filamentwechsel`]);
+  setStatus([h("b", null, "Lentikularbild"), `${m.width.toFixed(1)} × ${m.depth.toFixed(1)} × ${(m.base + m.skin + m.height).toFixed(1)} mm`, `${m.cols} Rippen`, `${r.print.changes} Filamentwechsel`]);
 }
 /** Kennzahlen und Hinweise zum Lentikularbild. */
 function renderLentiInfo() {
@@ -1315,7 +1332,10 @@ async function loadExample(ex: Example) {
 
 async function loadProjectBytes(name: string, bytes: Uint8Array, path: string | null) {
   try {
+    // erst alles lesen und prüfen: Ist etwas beschädigt, bleibt das offene Projekt unverändert
     const p = parseProject(new TextDecoder().decode(bytes));
+    const decode = (png: Uint8Array) => decodeImage(png).catch(() => { throw new Error("Das Bild in der Projektdatei ist beschädigt."); });
+    const image = p.imagePng ? await decode(p.imagePng) : null, night = p.nightPng ? await decode(p.nightPng) : null;
     state.settings = p.settings;
     state.stops.splice(0, state.stops.length, ...p.stops.sort((a, b) => a.start_layer - b.start_layer));
     state.name = p.name || name.replace(/\.[^.]+$/, "");
@@ -1323,10 +1343,10 @@ async function loadProjectBytes(name: string, bytes: Uint8Array, path: string | 
     islandPanel.render();
     state.path = path;
     syncFields();
-    if (p.imagePng) await setImage(await decodeImage(p.imagePng), p.imagePng);
+    if (image) await setImage(image, p.imagePng); else await clearImage();
     nightView.filament = p.nightFilament ?? storedNightFilament();
     nightView.show = false;
-    await setNight(p.nightPng ? await decodeImage(p.nightPng).catch(() => null) : null, p.nightPng);
+    await setNight(night, p.nightPng);
     stack.render();
     await rebuild();
     resetHistory();
@@ -1369,18 +1389,25 @@ async function saveProject(saveAs: boolean) {
   } catch (e: any) { toast("Speichern fehlgeschlagen: " + e.message, "err"); }
 }
 
+/** Bild und alles daraus Berechnete entfernen */
+async function clearImage() {
+  state.image = null; state.imagePng = null; state.result = null; state.palette = []; state.previewRgba = null;
+  await compute.setImage(null);
+  viewPreview.clear(); viewOriginal.clear(); view3d.clear(); viewPreview.setCompare(null);
+  syncSizeHint(); refreshAnalysis(); showTab(0);
+}
+
 async function newProject() {
   if (!(await confirmDiscard())) return;
-  state.image = null; state.imagePng = null; state.path = null; state.name = "Unbenannt"; state.result = null; state.palette = [];
+  state.path = null; state.name = "Unbenannt";
   state.settings = normalizeSettings(undefined);
   state.islands.splice(0); islandPanel.render();
   state.stops.forEach((s, i) => (s.start_layer = i + 1));
-  await compute.setImage(null);
+  await clearImage();
   nightView.filament = storedNightFilament();
   await setNight(null, null);
-  viewPreview.clear(); viewOriginal.clear(); view3d.clear();
-  syncFields(); stack.render(); refreshAnalysis(); showTab(0);
-  step = 0; renderSteps(); viewPreview.setCompare(null);
+  syncFields(); stack.render();
+  step = 0; renderSteps();
   resetHistory();
   state.dirty = false; updateTitle();
   setStatus(["Bild öffnen (Strg+O) oder Bild ins Fenster ziehen, um zu beginnen."]);
@@ -1389,6 +1416,8 @@ async function newProject() {
 async function exportAll() {
   if (!state.image) { toast("Bitte zuerst ein Bild öffnen."); return; }
   try { validate(state.settings); } catch (e: any) { toast(e.message, "err"); return; }
+  const large = tooLarge();
+  if (large) { toast(large, "err", 9000); return; }
   if (state.settings.lenti) return exportLenti();
   if (state.settings.litho) return exportLitho();
   busy.classList.add("on");
@@ -1401,7 +1430,7 @@ async function exportAll() {
     if (!path) return;
     const png = await rgbaToPng(new Uint8ClampedArray(r.preview), r.width, r.height);
     const files = [path,
-      await saveSibling(path, ".3mf", new Uint8Array(r.threemf)),
+      ...(r.threemf ? [await saveSibling(path, ".3mf", new Uint8Array(r.threemf))] : []),
       await saveSibling(path, fileSuffix("_farbwechsel.txt"), trLines(r.report)),
       await saveSibling(path, fileSuffix("_farbwechsel.json"), r.json),
       await saveSibling(path, fileSuffix("_vorschau.png"), png)];
@@ -1419,8 +1448,9 @@ async function exportAll() {
     const close = modal("Export fertig", h("div", null,
       h("p", { style: { marginTop: 0 } }, "Geschrieben:"),
       h("ul", { style: { paddingLeft: "18px", lineHeight: "1.7" } }, ...files.map((f) => h("li", null, f.split(/[\\/]/).pop()!))),
-      h("p", { class: "hint" }, `STL ${(stl.length / 1e6).toFixed(1)} MB, 3MF ${(r.threemf.byteLength / 1e6).toFixed(1)} MB.`),
-      ...slicerNotes(r.threemfInfo),
+      h("p", { class: "hint" }, r.threemf ? `STL ${(stl.length / 1e6).toFixed(1)} MB, 3MF ${(r.threemf.byteLength / 1e6).toFixed(1)} MB.` : `STL ${(stl.length / 1e6).toFixed(1)} MB.`),
+      ...(r.threemfInfo ? slicerNotes(r.threemfInfo) : [h("p", { class: "hint warn" }, `Die 3MF konnte nicht geschrieben werden: ${r.threemfError}`),
+        h("p", { class: "hint" }, "Die STL ist vollständig. Die Farbwechsel im Slicer nach der Liste unten von Hand einfügen oder mit einer größeren Rasterweite noch einmal exportieren.")]),
       ...(r.feet && r.feet.depth > 0 ? [h("p", { class: "hint" }, h("b", null, "Füße: "),
         `Die Unterseite hat ${r.feet.count} Aussparungen mit ${num(state.settings.feet_mm, 1)} mm Durchmesser, ${num(r.feet.depth, 2)} mm tief. Der Drucker überbrückt sie ohne Stützen. Nach dem Druck Gummifüße oder Filzgleiter einkleben.`)] : []),
       ...(night ? [h("p", { class: "hint" }, h("b", null, "Tag-und-Nacht-Bild: "),
@@ -1497,9 +1527,10 @@ async function exportOriginal() {
 }
 
 async function exportPreview() {
-  const r = state.result, lenti = state.settings.lenti && !!lentiState;
-  if ((!r && !lenti) || !state.previewRgba) { toast("Noch keine Vorschau berechnet."); return; }
-  // gespeichert wird, was die Vorschau gerade zeigt: das Tagbild, das Nachtbild im Gegenlicht oder das Lentikularbild aus dem gewählten Blickwinkel
+  const r = state.result;
+  if (!state.image || !state.previewRgba) { toast("Noch keine Vorschau berechnet."); return; }
+  // gespeichert wird, was die Vorschau gerade zeigt: das Tagbild, das Nachtbild oder die Lithophanie im Gegenlicht oder das
+  // Lentikularbild aus dem gewählten Blickwinkel
   const nightShown = !!r && nightView.show && !!state.nightRgba;
   const png = nightShown ? await rgbaToPng(state.nightRgba!, r!.width, r!.height) : await rgbaToPng(state.previewRgba, previewDim[0], previewDim[1]);
   const p = await saveFile(state.name + fileSuffix(nightShown ? "_nachtvorschau.png" : "_vorschau.png"), png, [{ name: "PNG", extensions: ["png"] }]);

@@ -812,4 +812,14 @@ export const EN: Record<string, string> = {
   "{} Aussparungen mit {} mm Durchmesser, {} mm tief. In der 3D-Ansicht sind sie von unten zu sehen.": "{} recesses with {} mm diameter, {} mm deep. In the 3D view they are visible from below.",
   "Füße: ": "Feet: ",
   "Die Unterseite hat {} Aussparungen mit {} mm Durchmesser, {} mm tief. Der Drucker überbrückt sie ohne Stützen. Nach dem Druck Gummifüße oder Filzgleiter einkleben.": "The underside has {} recesses with {} mm diameter, {} mm deep. The printer bridges them without supports. After printing, glue in rubber feet or felt pads.",
+  // 0.31.1
+  "Sehr feines Modell: Die STL wird rund {} MB groß, Export und Slicer brauchen dafür viel Zeit und Arbeitsspeicher. Mit {} mm Rasterweite bleibt sie unter {} MB.": "Very fine model: the STL will be about {} MB, which takes the export and the slicer a lot of time and memory. With a grid spacing of {} mm it stays below {} MB.",
+  "Zu fein für diese Größe: Das Modell hätte etwa {} Mio. Dreiecke, höchstens {} Mio. sind möglich. Abhilfe: Rasterweite auf mindestens {} mm stellen oder die Breite verkleinern.": "Too fine for this size: the model would have about {} million triangles, the limit is {} million. Fix: set the grid spacing to at least {} mm or reduce the width.",
+  "STL {} MB.": "STL {} MB.",
+  "Die 3MF konnte nicht geschrieben werden: {}": "The 3MF could not be written: {}",
+  "Die STL ist vollständig. Die Farbwechsel im Slicer nach der Liste unten von Hand einfügen oder mit einer größeren Rasterweite noch einmal exportieren.": "The STL is complete. Add the colour changes in the slicer by hand using the list below, or export again with a larger grid spacing.",
+  "Das Modell ist zu groß für eine 3MF.": "The model is too large for a 3MF.",
+  "Die Projektdatei ist beschädigt (ungültiges Filament).": "The project file is damaged (invalid filament).",
+  "Die Projektdatei ist beschädigt oder unvollständig.": "The project file is damaged or incomplete.",
+  "Das Bild in der Projektdatei ist beschädigt.": "The image in the project file is damaged.",
 };

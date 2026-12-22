@@ -6,6 +6,7 @@ export * from "./plan";
 export * from "./colormatch";
 export * from "./analysis";
 export * from "./mesh";
+export * from "./size";
 export * from "./project";
 export * from "./suggest";
 export * from "./slicer";
