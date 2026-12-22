@@ -2,12 +2,12 @@
 /** Rechen-Worker: hält das Bild und rechnet Höhenkarte, Vorschau, Analyse und Export,
  *  ohne die Oberfläche zu blockieren. */
 import {
-  autoDistribute, buildProject, write3mf, effectiveStops, type Island, colorError, labSample, prepareImage, suggestStack, type SuggestMode, type Filament, downsample, effectiveMode, filamentUsage, heightmapToMesh, imagePalette, layerCount,
+  autoDistribute, buildProject, estimateTriangles, write3mf, effectiveStops, type Island, colorError, labSample, prepareImage, suggestStack, type SuggestMode, type Filament, downsample, effectiveMode, filamentUsage, heightmapToMesh, imagePalette, layerCount,
   lithoMesh, lithoThickness, lithoSimulate, meshVolume, type LithoLight,
   maxZ, minLayer, planJson, planReport, simulate, sizeMm, writeStl, type ColorStop, type DigitRenderer,
   nightPlate, nightSimulate, nightTarget, nightThickness, type HeightMap, type NightLight,
   lentiModel, lentiParts, lentiPreviewMesh, lentiPrint, lentiPureAngle, lentiView,
-  type HeightSettings, type Project, type Raster,
+  type HeightSettings, type Project, type Raster, type ThreeMfInfo,
 } from "./core";
 
 let image: Raster | null = null;
@@ -103,12 +103,11 @@ self.onmessage = (ev: MessageEvent) => {
         if (t >= 0) orig.set(small.rgb.subarray(t * 3, t * 3 + 3), v * 3);
       }
       const full = ev.data.settings as HeightSettings;
-      const fullW = Math.round(full.width_mm / full.pixel_size_mm) + 1;
       result = {
         width: hm.width, height: hm.height, preview: preview.buffer,
         layerCount: layerCount(hm), minLayer: minLayer(hm), size: sizeMm(hm), maxZ: maxZ(hm),
         mode: effectiveMode(p), simStops: est, usage: filamentUsage(hm, est), stackLayers: hm.restLayers ?? layerCount(hm), border: hm.border_px,
-        triangles: 2 * fullW * Math.round(fullW * hm.height / hm.width), feet: hm.feet ?? null,
+        triangles: estimateTriangles(image!.width, image!.height, full), feet: hm.feet ?? null,
         mesh: { vertices: mesh.vertices.buffer, faces: mesh.faces.buffer, colors: colors.buffer, orig: orig.buffer, top: mesh.topIndex.buffer, size: sizeMm(small) },
       };
       transfer = [preview.buffer, mesh.vertices.buffer, mesh.faces.buffer, colors.buffer, orig.buffer, mesh.topIndex.buffer];
@@ -130,9 +129,8 @@ self.onmessage = (ev: MessageEvent) => {
         const th = lithoThickness(image, s);
         const preview = toRGBA(lithoSimulate(th, light), th.w * th.h);
         const m = lithoMesh(th, s, 420, true);
-        const fullW = Math.round(full.width_mm / full.pixel_size_mm) + 1;
         result = { width: th.w, height: th.h, preview: preview.buffer, size: m.size, note: m.note, volume_mm3: meshVolume(m),
-          triangles: Math.round((m.faces.length / 3) * Math.max(1, (fullW / th.w)) ** 2),
+          triangles: estimateTriangles(image.width, image.height, full),
           mesh: { vertices: m.vertices.buffer, faces: m.faces.buffer, thick: m.thick.buffer, thickS: m.thickS.buffer, baseN: m.baseN.buffer } };
         transfer = [preview.buffer, m.vertices.buffer, m.faces.buffer, m.thick.buffer, m.thickS.buffer, m.baseN.buffer];
       }
@@ -190,10 +188,12 @@ self.onmessage = (ev: MessageEvent) => {
         nightOut = { stl: nstl.buffer, preview: nr.preview.buffer, info: nr.info, through: nr.through, volume_mm3: meshVolume(nm), triangles: nm.faces.length / 3 };
         extra.push(nstl.buffer, nr.preview.buffer);
       }
-      write3mf(mesh, hm, est, ev.data.name, ev.data.slicer ?? {}).then(({ data: tmf, info }) => {
-        const result = { stl: stl.buffer, threemf: tmf.buffer, threemfInfo: info, report: planReport(hm, est, ev.data.name),
+      // Scheitert die 3MF (z. B. weil der Speicher nicht reicht), kommen STL und Farbwechsel-Plan trotzdem an
+      write3mf(mesh, hm, est, ev.data.name, ev.data.slicer ?? {}).then((r) => ({ data: r.data as Uint8Array | null, info: r.info as ThreeMfInfo | null, error: "" }),
+        (e) => ({ data: null, info: null, error: String(e?.message ?? e) })).then(({ data: tmf, info, error }) => {
+        const result = { stl: stl.buffer, threemf: tmf?.buffer ?? null, threemfInfo: info, threemfError: error, report: planReport(hm, est, ev.data.name),
           json: JSON.stringify(planJson(hm, est), null, 2), preview: preview.buffer, width: hm.width, height: hm.height, night: nightOut, feet: hm.feet ?? null };
-        (self as any).postMessage({ id, ok: true, result }, [stl.buffer, tmf.buffer, preview.buffer, ...extra]);
+        (self as any).postMessage({ id, ok: true, result }, [stl.buffer, ...(tmf ? [tmf.buffer] : []), preview.buffer, ...extra]);
       }, (e) => (self as any).postMessage({ id, ok: false, error: String(e?.message ?? e) }));
       return;
     }

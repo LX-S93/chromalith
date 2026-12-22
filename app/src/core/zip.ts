@@ -4,43 +4,70 @@ const CRC_TABLE = (() => {
   for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
   return t;
 })();
-export function crc32(d: Uint8Array): number {
-  let c = 0xffffffff;
-  for (let i = 0; i < d.length; i++) c = CRC_TABLE[(c ^ d[i]) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
+const crcAdd = (c: number, d: Uint8Array) => { for (let i = 0; i < d.length; i++) c = CRC_TABLE[(c ^ d[i]) & 0xff] ^ (c >>> 8); return c; };
+export const crc32 = (d: Uint8Array): number => (crcAdd(0xffffffff, d) ^ 0xffffffff) >>> 0;
+
+/** Inhalt einer Datei im Archiv. Große Texte (das Netz einer 3MF) kommen stückweise: Als ein einziger Text wären sie
+ *  länger, als JavaScript erlaubt (etwa 500 Millionen Zeichen). */
+export type ZipData = Uint8Array | string | Iterable<string>;
+
+function* bytesOf(data: ZipData): Generator<Uint8Array> {
+  if (data instanceof Uint8Array) { yield data; return; }
+  const enc = new TextEncoder();
+  if (typeof data === "string") yield enc.encode(data);
+  else for (const part of data) yield enc.encode(part);
 }
 
-async function deflate(d: Uint8Array): Promise<Uint8Array | null> {
-  if (typeof CompressionStream === "undefined") return null;
-  const cs = new CompressionStream("deflate-raw");
-  const out = new Response(new Blob([d as BlobPart]).stream().pipeThrough(cs)).arrayBuffer();
-  return new Uint8Array(await out);
+interface Packed { body: Uint8Array[]; method: 0 | 8; crc: number; rawSize: number; size: number }
+const total = (parts: Uint8Array[]) => parts.reduce((a, p) => a + p.length, 0);
+
+/** Packt einen Inhalt Stück für Stück, ohne ihn als Ganzes im Speicher zu halten. */
+async function pack(data: ZipData): Promise<Packed> {
+  let crc = 0xffffffff, rawSize = 0;
+  const count = (d: Uint8Array) => { crc = crcAdd(crc, d); rawSize += d.length; };
+  const result = (body: Uint8Array[], method: 0 | 8): Packed => {
+    const size = total(body);
+    if (rawSize > 0xffffffff || size > 0xffffffff) throw new Error("Das Modell ist zu groß für eine 3MF.");
+    return { body, method, crc: (crc ^ 0xffffffff) >>> 0, rawSize, size };
+  };
+  if (typeof CompressionStream === "undefined") {
+    const body: Uint8Array[] = [];
+    for (const d of bytesOf(data)) { count(d); body.push(d); }
+    return result(body, 0);
+  }
+  const cs = new CompressionStream("deflate-raw"), writer = cs.writable.getWriter(), reader = cs.readable.getReader();
+  const body: Uint8Array[] = [];
+  const read = (async () => { for (;;) { const { done, value } = await reader.read(); if (done) return; body.push(value); } })();
+  const write = (async () => {
+    try { for (const d of bytesOf(data)) { count(d); await writer.write(d as BufferSource); } await writer.close(); }
+    catch (e) { await writer.abort(e).catch(() => {}); throw e; }
+  })();
+  await Promise.all([write, read]);
+  // kleine oder schon gepackte Inhalte werden durch Deflate größer: dann unverändert ablegen
+  if ((typeof data === "string" || data instanceof Uint8Array) && total(body) >= rawSize) return result([...bytesOf(data)], 0);
+  return result(body, 8);
 }
 
-export async function makeZip(files: { name: string; data: Uint8Array | string }[]): Promise<Uint8Array> {
+export async function makeZip(files: { name: string; data: ZipData }[]): Promise<Uint8Array> {
   const enc = new TextEncoder();
   const parts: Uint8Array[] = [], central: Uint8Array[] = [];
   let offset = 0;
   for (const f of files) {
-    const raw = typeof f.data === "string" ? enc.encode(f.data) : f.data;
     const name = enc.encode(f.name);
-    const crc = crc32(raw);
-    const comp = await deflate(raw);
-    const useDeflate = comp !== null && comp.length < raw.length;
-    const body = useDeflate ? comp! : raw;
-    const method = useDeflate ? 8 : 0;
+    const { body, method, crc, rawSize, size } = await pack(f.data);
     const lh = new DataView(new ArrayBuffer(30));
     lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, method, true);
     lh.setUint16(10, 0, true); lh.setUint16(12, 0x21, true); lh.setUint32(14, crc, true);
-    lh.setUint32(18, body.length, true); lh.setUint32(22, raw.length, true); lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
-    parts.push(new Uint8Array(lh.buffer), name, body);
+    lh.setUint32(18, size, true); lh.setUint32(22, rawSize, true); lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+    parts.push(new Uint8Array(lh.buffer), name);
+    for (const b of body) parts.push(b);
     const ch = new DataView(new ArrayBuffer(46));
     ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
     ch.setUint16(10, method, true); ch.setUint16(12, 0, true); ch.setUint16(14, 0x21, true); ch.setUint32(16, crc, true);
-    ch.setUint32(20, body.length, true); ch.setUint32(24, raw.length, true); ch.setUint16(28, name.length, true);
+    ch.setUint32(20, size, true); ch.setUint32(24, rawSize, true); ch.setUint16(28, name.length, true);
     ch.setUint32(42, offset, true);
     central.push(new Uint8Array(ch.buffer), name);
-    offset += 30 + name.length + body.length;
+    offset += 30 + name.length + size;
   }
   const cdSize = central.reduce((a, b) => a + b.length, 0);
   const end = new DataView(new ArrayBuffer(22));
